@@ -44,12 +44,134 @@ jobs:
       - name: Install Capacitor
         run: |
           npm init -y
-          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6 @capacitor/filesystem@6 @capacitor/share@6
 
       - name: Buat project Android
         run: |
           npx cap init "Retro Cam" "com.thirteen19.retrocam" --web-dir www
           npx cap add android
+
+      - name: Tambah plugin MediaSaver (simpan foto dan video ke Galeri)
+        run: |
+          PKG_DIR=android/app/src/main/java/com/thirteen19/retrocam
+          mkdir -p "$PKG_DIR"
+
+          cat > "$PKG_DIR/MediaSaverPlugin.java" <<'EOF'
+          package com.thirteen19.retrocam;
+
+          import android.content.ContentResolver;
+          import android.content.ContentValues;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.MediaStore;
+          import android.util.Base64;
+
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+
+          import java.io.OutputStream;
+          import java.util.HashMap;
+          import java.util.Map;
+
+          @CapacitorPlugin(name = "MediaSaver")
+          public class MediaSaverPlugin extends Plugin {
+
+              private static class Session {
+                  Uri uri;
+                  OutputStream out;
+              }
+
+              private final Map<String, Session> sessions = new HashMap<>();
+
+              @PluginMethod
+              public void saveChunk(PluginCall call) {
+                  String uploadId = call.getString("uploadId");
+                  String data = call.getString("data");
+                  String filename = call.getString("filename", "retro_cam");
+                  String mime = call.getString("mimeType", "image/jpeg");
+                  Boolean last = call.getBoolean("last", false);
+
+                  if (uploadId == null || data == null) {
+                      call.reject("Parameter tidak lengkap");
+                      return;
+                  }
+
+                  ContentResolver resolver = getContext().getContentResolver();
+                  Session s = sessions.get(uploadId);
+
+                  try {
+                      if (s == null) {
+                          if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                              call.reject("Penyimpanan ke Galeri butuh Android 10 atau lebih baru");
+                              return;
+                          }
+                          boolean video = mime.startsWith("video/");
+                          ContentValues values = new ContentValues();
+                          values.put(MediaStore.MediaColumns.DISPLAY_NAME, filename);
+                          values.put(MediaStore.MediaColumns.MIME_TYPE, mime);
+                          values.put(MediaStore.MediaColumns.RELATIVE_PATH, video ? "Movies/RetroCam" : "Pictures/RetroCam");
+                          values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+
+                          Uri collection = video
+                                  ? MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+                                  : MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY);
+                          Uri uri = resolver.insert(collection, values);
+                          if (uri == null) {
+                              call.reject("Gagal membuat file di Galeri");
+                              return;
+                          }
+                          OutputStream out = resolver.openOutputStream(uri);
+                          if (out == null) {
+                              resolver.delete(uri, null, null);
+                              call.reject("Gagal membuka file di Galeri");
+                              return;
+                          }
+                          s = new Session();
+                          s.uri = uri;
+                          s.out = out;
+                          sessions.put(uploadId, s);
+                      }
+
+                      s.out.write(Base64.decode(data, Base64.DEFAULT));
+
+                      if (last != null && last) {
+                          s.out.flush();
+                          s.out.close();
+                          ContentValues done = new ContentValues();
+                          done.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                          resolver.update(s.uri, done, null, null);
+                          sessions.remove(uploadId);
+                      }
+                      call.resolve();
+                  } catch (Exception e) {
+                      if (s != null) {
+                          try { s.out.close(); } catch (Exception ignored) {}
+                          try { resolver.delete(s.uri, null, null); } catch (Exception ignored) {}
+                          sessions.remove(uploadId);
+                      }
+                      call.reject("Gagal menyimpan: " + e.getMessage());
+                  }
+              }
+          }
+          EOF
+
+          cat > "$PKG_DIR/MainActivity.java" <<'EOF'
+          package com.thirteen19.retrocam;
+
+          import android.os.Bundle;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(MediaSaverPlugin.class);
+                  super.onCreate(savedInstanceState);
+              }
+          }
+          EOF
+
           npx cap sync android
 
       - name: Tambah izin kamera dan mikrofon
