@@ -435,6 +435,17 @@ body[data-ui="kodak_gold"] .settings-sheet{background:#261607;border-color:rgba(
   </div>
 </div>
 
+<!-- Popup Pilihan FPS -->
+<div class="lut-popup" id="fpsPopup">
+  <div class="lut-sheet" role="dialog" aria-label="Pilih FPS">
+    <div class="lut-sheet-head">
+      <h3>PILIH FRAME RATE</h3>
+      <button type="button" class="chip-btn" id="fpsPopupClose">✕</button>
+    </div>
+    <div class="lut-list" id="fpsPopupList" style="margin-bottom:0"></div>
+  </div>
+</div>
+
 <!-- Drawer Pengaturan Lengkap -->
 <div class="settings-drawer" id="settingsDrawer">
   <div class="settings-sheet">
@@ -1299,6 +1310,18 @@ function setAspectRatio(newRatio,shouldBeep=true){
   layout();
   if(shouldBeep)uiBeep(1300);
 }
+// Samakan posisi & ukuran grid dengan area gambar (canvas) yang tampil, bukan seluruh viewfinder
+function syncGridToView(){
+  const g=$('gridOverlay'),vf=$('viewfinder');
+  if(!g||!vf)return;
+  const vr=view.getBoundingClientRect(),fr=vf.getBoundingClientRect();
+  if(!vr.width||!vr.height)return;
+  g.style.inset='auto';
+  g.style.left=(vr.left-fr.left)+'px';
+  g.style.top=(vr.top-fr.top)+'px';
+  g.style.width=vr.width+'px';
+  g.style.height=vr.height+'px';
+}
 function layout(){
   const r=$('viewfinder').getBoundingClientRect();
   let w=384,h=512;
@@ -1318,6 +1341,7 @@ function layout(){
     h=Math.max(160,Math.round((w/ar)/8)*8);
   }
   if(view.width!==w||view.height!==h){view.width=w;view.height=h;}
+  syncGridToView();
   updateHud();
 }
 
@@ -2006,14 +2030,37 @@ $('flashBtn').onclick=async()=>{
   await setFlashEnabled(!flashOn,true);
   uiBeep(1100);
 };
+const FPS_DESC={12:'Ponsel 2003',15:'Digicam 2003',24:'Halus',30:'Standar',60:'Mulus'};
+function renderFpsPopup(){
+  const list=$('fpsPopupList');
+  list.innerHTML='';
+  FPS_OPTIONS.forEach(f=>{
+    const b=document.createElement('button');
+    b.type='button';
+    b.className='lut-item'+(f===videoFps?' selected':'');
+    const label=document.createElement('span');
+    label.textContent=`${f} FPS${FPS_DESC[f]?' • '+FPS_DESC[f]:''}`;
+    b.appendChild(label);
+    if(f===videoFps){const t=document.createElement('span');t.className='tick';t.textContent='✓';b.appendChild(t);}
+    b.onclick=()=>{
+      videoFps=f;
+      updateHud();
+      closeFpsPopup();
+      toast('Frame rate: '+f+' FPS');
+      uiBeep(1250);
+    };
+    list.appendChild(b);
+  });
+}
+function openFpsPopup(){renderFpsPopup();$('fpsPopup').classList.add('open');}
+function closeFpsPopup(){$('fpsPopup').classList.remove('open');}
 $('fpsBtn').onclick=()=>{
-  if(recording())return;
-  const idx=FPS_OPTIONS.indexOf(videoFps);
-  videoFps=FPS_OPTIONS[(idx+1)%FPS_OPTIONS.length];
-  updateHud();
-  toast('Frame rate: '+videoFps+' FPS');
+  if(recording()){toast('Tidak bisa ganti FPS saat merekam');return;}
+  openFpsPopup();
   uiBeep(1250);
 };
+$('fpsPopupClose').onclick=closeFpsPopup;
+$('fpsPopup').onclick=e=>{if(e.target===$('fpsPopup'))closeFpsPopup();};
 $('timerBtn').onclick=e=>{timerSec=timerSec===0?3:timerSec===3?10:0;e.currentTarget.classList.toggle('active',timerSec>0);toast(timerSec?'Timer '+timerSec+' detik':'Timer mati');uiBeep(1250);};
 $('filterBtn').onclick=e=>{
   if(logMode){setLogMode(false,false);}
@@ -2117,6 +2164,14 @@ document.addEventListener('keydown',e=>{
     $('viewer').style.display='none';$('settingsDrawer').classList.remove('open');
   }
 });
+
+/* Grid ikut berubah saat ukuran viewfinder / canvas berubah (ganti rasio, rotasi layar, dll.) */
+if(typeof ResizeObserver!=='undefined'){
+  const gridRO=new ResizeObserver(()=>syncGridToView());
+  gridRO.observe($('viewfinder'));
+  gridRO.observe(view);
+}
+window.addEventListener('orientationchange',()=>setTimeout(syncGridToView,200));
 
 /* ==================== PULIHKAN KAMERA SAAT KEMBALI DARI BACKGROUND ==================== */
 let camWasLive=false,lastVidTime=-1,stalledTicks=0;
