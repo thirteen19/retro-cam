@@ -1,0 +1,84 @@
+name: Build APK Retro Cam
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Siapkan folder web
+        run: |
+          mkdir -p www
+          if [ -f index.html ]; then
+            cp index.html www/index.html
+          elif [ -f cam/index.html ]; then
+            cp -r cam/. www/
+          elif [ -f cam/retro_cam.html ]; then
+            cp cam/retro_cam.html www/index.html
+          elif [ -f retro_cam.html ]; then
+            cp retro_cam.html www/index.html
+          else
+            echo "File HTML tidak ditemukan. Isi repo saat ini:"
+            ls -laR . | grep -v '^\./\.git'
+            exit 1
+          fi
+
+      - name: Install Capacitor
+        run: |
+          npm init -y
+          npm install @capacitor/core@6 @capacitor/cli@6 @capacitor/android@6
+
+      - name: Buat project Android
+        run: |
+          npx cap init "Retro Cam" "com.thirteen19.retrocam" --web-dir www
+          npx cap add android
+          npx cap sync android
+
+      - name: Tambah izin kamera dan mikrofon
+        run: |
+          MANIFEST=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>#' "$MANIFEST"
+          cat "$MANIFEST"
+
+      - name: Build APK debug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Ganti nama APK
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk retro-cam.apk
+
+      - name: Upload APK sebagai artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: retro-cam-apk
+          path: retro-cam.apk
+          retention-days: 30
+
+      - name: Publikasikan APK ke Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete apk-latest --yes --cleanup-tag || true
+          gh release create apk-latest retro-cam.apk \
+            --title "Retro Cam APK" \
+            --notes "APK debug Retro Cam. Download retro-cam.apk lalu pasang di HP Android."
