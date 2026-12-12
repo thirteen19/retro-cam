@@ -389,7 +389,7 @@ body[data-ui="kodak_gold"] .settings-sheet{background:#261607;border-color:rgba(
   <div class="quick-sliders">
     <div class="q-slider">
       <label for="barVidQualRange"><span>Kualitas Vid</span><span id="barVidQualVal">Sedang</span></label>
-      <input id="barVidQualRange" type="range" min="1" max="3" step="1" value="2">
+      <input id="barVidQualRange" type="range" min="1" max="6" step="1" value="5">
     </div>
     <div class="q-slider">
       <label for="barJpegRange"><span>Kualitas JPG</span><span id="barJpegVal">45%</span></label>
@@ -530,7 +530,7 @@ body[data-ui="kodak_gold"] .settings-sheet{background:#261607;border-color:rgba(
       </div>
       <div class="field">
         <label for="vidQualRange">Kualitas Video <span id="vidQualValLabel">Sedang (650 kbps)</span></label>
-        <input id="vidQualRange" type="range" min="1" max="3" step="1" value="2">
+        <input id="vidQualRange" type="range" min="1" max="6" step="1" value="5">
       </div>
       <div class="field">
         <label for="jpegRange">Kualitas JPEG <span id="jpegValLabel">45%</span></label>
@@ -577,9 +577,12 @@ const camWarning=$('camWarning'),warningText=$('warningText');
 const COLORS=[['normal','CCD Normal'],['sepia','Sepia'],['bw','B&W'],['nokia','Cool Tint'],['kodak','Warm Toy']];
 const FPS_OPTIONS=[12,15,24,30,60];
 const VID_QUALITIES={
-  1:{label:'Rendah',bps:300000},
-  2:{label:'Sedang',bps:650000},
-  3:{label:'Tinggi',bps:1500000}
+  1:{label:'Parah',bps:25000},
+  2:{label:'Burik',bps:60000},
+  3:{label:'Agak Burik',bps:150000},
+  4:{label:'Rendah',bps:300000},
+  5:{label:'Sedang',bps:650000},
+  6:{label:'Tinggi',bps:1500000}
 };
 const THEME_NAMES={
   iphone_dark:'iPhone Dark Klasik',
@@ -618,7 +621,7 @@ const IDB_STORE='media';
 
 let camStarting=false;
 let stream=null,facing='environment',mode='photo',prevNonProMode='photo',aspectRatio='3:4';
-let zoom=1,jpegQ=.45,videoFps=15,vidQualityLevel=2;
+let zoom=1,jpegQ=.45,videoFps=15,vidQualityLevel=5;
 let timerSec=0,flashOn=false,colorIdx=0,stampOn=false,gridOn=true,soundOn=true,micOn=true,uiTheme='iphone_dark';
 let sourceType='webcam';
 let rec=null,chunks=[],last=null,gallery=[],recTimer,frame=0,lastT=0;
@@ -1249,7 +1252,7 @@ function syncRatioUi(){
   });
 }
 function syncControlsUi(){
-  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[2];
+  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[5];
   const jpgPct=Math.round(jpegQ*100);
   $('barZoomRange').value=String(zoom);
   $('zoomRange').value=String(zoom);
@@ -1268,7 +1271,7 @@ function syncControlsUi(){
 }
 function updateHud(){
   const w=view.width,h=view.height;
-  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[2];
+  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[5];
   $('resTag').textContent=`${w}×${h} • ${((w*h)/1e6).toFixed(2)} MP`;
   const rem=Math.max(0,MAX_MEM-gallery.length);
   $('osdMeta').textContent=`SISA ${String(rem).padStart(2,'0')} • JPG ${Math.round(jpegQ*100)}% • ${videoFps}FPS • ${vq.label.toUpperCase()}`;
@@ -1812,14 +1815,19 @@ async function toggleRecord(){
     await applyHardwareTorch(true);
     triggerScreenFlash(220);
   }
-  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[2];
+  const vq=VID_QUALITIES[vidQualityLevel]||VID_QUALITIES[5];
   chunks=[];
   const cs=view.captureStream(videoFps);
   if(micOn&&stream){
     stream.getAudioTracks().forEach(t=>{if(t.enabled)cs.addTrack(t);});
   }
   const opts={videoBitsPerSecond:vq.bps};
-  for(const mt of['video/mp4','video/webm;codecs=vp8,opus','video/webm']){
+  const lowQ=vidQualityLevel<=3;
+  if(lowQ)opts.audioBitsPerSecond=24000;
+  const mimeOrder=lowQ
+    ?['video/webm;codecs=vp8,opus','video/webm;codecs=vp8','video/webm','video/mp4']
+    :['video/mp4','video/webm;codecs=vp8,opus','video/webm'];
+  for(const mt of mimeOrder){
     if(MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(mt)){opts.mimeType=mt;break;}
   }
   try{rec=new MediaRecorder(cs,opts);}catch(_){rec=new MediaRecorder(cs);}
@@ -1991,8 +1999,8 @@ $('barZoomRange').oninput=e=>{zoom=parseFloat(e.target.value)||1;updateHud();};
 $('zoomRange').oninput=e=>{zoom=parseFloat(e.target.value)||1;updateHud();};
 $('barJpegRange').oninput=e=>{jpegQ=(parseInt(e.target.value,10)||45)/100;updateHud();};
 $('jpegRange').oninput=e=>{jpegQ=(parseInt(e.target.value,10)||45)/100;updateHud();};
-$('barVidQualRange').oninput=e=>{vidQualityLevel=parseInt(e.target.value,10)||2;updateHud();};
-$('vidQualRange').oninput=e=>{vidQualityLevel=parseInt(e.target.value,10)||2;updateHud();};
+$('barVidQualRange').oninput=e=>{vidQualityLevel=parseInt(e.target.value,10)||5;updateHud();};
+$('vidQualRange').oninput=e=>{vidQualityLevel=parseInt(e.target.value,10)||5;updateHud();};
 
 $('flashBtn').onclick=async()=>{
   await setFlashEnabled(!flashOn,true);
