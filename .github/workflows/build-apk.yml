@@ -205,6 +205,33 @@ jobs:
           sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-feature android:name="android.hardware.camera" android:required="false" />\n</manifest>#' "$MANIFEST"
           cat "$MANIFEST"
 
+      - name: Pakai keystore tetap (agar APK bisa di-update tanpa uninstall)
+        run: |
+          KS=""
+          for f in retrocam.keystore cam/retrocam.keystore; do
+            if [ -f "$f" ]; then KS="$GITHUB_WORKSPACE/$f"; break; fi
+          done
+          GRADLE=android/app/build.gradle
+          # versionCode naik otomatis di setiap build
+          sed -i "s/versionCode 1/versionCode ${GITHUB_RUN_NUMBER}/" "$GRADLE"
+          if [ -z "$KS" ]; then
+            echo "retrocam.keystore tidak ditemukan. APK memakai kunci acak, jadi tidak bisa di-update di atas versi lama."
+            exit 0
+          fi
+          cat > /tmp/signing.gradle <<EOF
+              signingConfigs {
+                  debug {
+                      storeFile file('$KS')
+                      storePassword 'retrocam123'
+                      keyAlias 'retrocam'
+                      keyPassword 'retrocam123'
+                  }
+              }
+          EOF
+          sed -i '/^android {/r /tmp/signing.gradle' "$GRADLE"
+          echo "Memakai keystore: $KS"
+          head -30 "$GRADLE"
+
       - name: Build APK debug
         working-directory: android
         run: |
