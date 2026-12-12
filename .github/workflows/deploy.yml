@@ -2,7 +2,7 @@ name: Deploy Retro Cam ke GitHub Pages
 
 on:
   push:
-    branches: [main]
+    branches: [ "main" ]
   workflow_dispatch:
 
 permissions:
@@ -10,33 +10,25 @@ permissions:
   pages: write
   id-token: write
 
-concurrency:
-  group: pages
-  cancel-in-progress: true
-
 jobs:
   deploy:
-    runs-on: ubuntu-latest
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout repo
         uses: actions/checkout@v4
-
       - name: Siapkan folder situs
         run: |
           mkdir -p _site
-          cp retro_cam.html _site/index.html
-
+          cp index.html _site/index.html
       - name: Setup Pages
         uses: actions/configure-pages@v5
-
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: _site
-
+          path: '_site'
       - name: Deploy ke GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
