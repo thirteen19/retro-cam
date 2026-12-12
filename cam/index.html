@@ -616,6 +616,7 @@ const STORAGE_PREFS_KEY='ipcam_02mp_prefs_v2';
 const IDB_NAME='IPCam02MPStore';
 const IDB_STORE='media';
 
+let camStarting=false;
 let stream=null,facing='environment',mode='photo',prevNonProMode='photo',aspectRatio='3:4';
 let zoom=1,jpegQ=.45,videoFps=15,vidQualityLevel=2;
 let timerSec=0,flashOn=false,colorIdx=0,stampOn=false,gridOn=true,soundOn=true,micOn=true,uiTheme='iphone_dark';
@@ -1557,6 +1558,7 @@ function stopCamStream(){
 }
 
 async function startCamera(){
+  camStarting=true;
   stopCamStream();
   sourceType='webcam';
   try{
@@ -1581,7 +1583,7 @@ async function startCamera(){
     warningText.textContent='Kamera live diblokir/tidak tersedia ('+(e.name||'error')+'). Gunakan Kamera HP, Galeri, atau Demo CRT.';
     camWarning.style.display='block';
     $('statusFooter').textContent='0.2MP • MODE DEMO / FALLBACK';
-  }
+  }finally{camStarting=false;}
 }
 
 function handleFileSource(file){
@@ -2107,6 +2109,40 @@ document.addEventListener('keydown',e=>{
     $('viewer').style.display='none';$('settingsDrawer').classList.remove('open');
   }
 });
+
+/* ==================== PULIHKAN KAMERA SAAT KEMBALI DARI BACKGROUND ==================== */
+let camWasLive=false,lastVidTime=-1,stalledTicks=0;
+async function reviveCamera(){
+  if(camStarting||document.hidden)return;
+  for(let i=0;i<3;i++){
+    await startCamera();
+    if(sourceType==='webcam'&&stream)return;
+    await new Promise(r=>setTimeout(r,800));
+    if(document.hidden)return;
+  }
+}
+function onAppHidden(){
+  if(recording()){try{rec.stop();}catch(_){}}
+  if(sourceType==='webcam'){camWasLive=true;stopCamStream();}
+}
+function onAppVisible(){
+  if(camWasLive&&!document.hidden){camWasLive=false;reviveCamera();}
+}
+document.addEventListener('visibilitychange',()=>{document.hidden?onAppHidden():onAppVisible();});
+document.addEventListener('pause',onAppHidden);
+document.addEventListener('resume',onAppVisible);
+window.addEventListener('pageshow',onAppVisible);
+window.addEventListener('focus',onAppVisible);
+// Penjaga: jika video beku >3 detik atau track kamera berakhir, nyalakan ulang kamera
+setInterval(()=>{
+  if(document.hidden||camStarting||sourceType!=='webcam'||recording())return;
+  const tracks=stream?stream.getVideoTracks():[];
+  const ended=!stream||!tracks.length||tracks.some(t=>t.readyState==='ended');
+  const t=video.currentTime;
+  stalledTicks=(t===lastVidTime)?stalledTicks+1:0;
+  lastVidTime=t;
+  if(ended||stalledTicks>=2){stalledTicks=0;reviveCamera();}
+},1500);
 
 loadPrefs();
 restoreSavedLuts();
