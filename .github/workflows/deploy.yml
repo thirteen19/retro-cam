@@ -29,11 +29,15 @@ jobs:
           mkdir -p _site
           if [ -f index.html ]; then
             cp index.html _site/index.html
+          elif [ -f cam/index.html ]; then
+            cp -r cam/. _site/
+          elif [ -f cam/retro_cam.html ]; then
+            cp cam/retro_cam.html _site/index.html
           elif [ -f retro_cam.html ]; then
             cp retro_cam.html _site/index.html
           else
-            echo "File HTML tidak ditemukan di root repo. Isi repo saat ini:"
-            ls -la
+            echo "File HTML tidak ditemukan. Isi repo saat ini:"
+            ls -laR . | grep -v '^\./\.git'
             exit 1
           fi
 
