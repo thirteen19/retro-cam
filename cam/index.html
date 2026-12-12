@@ -101,6 +101,9 @@ body[data-ui="kodak_gold"] .settings-sheet{background:#261607;border-color:rgba(
 .lut-item:active{transform:scale(.98)}
 .lut-item.selected{background:rgba(192,132,252,.18);border-color:#c084fc;color:#e9d5ff}
 .lut-item .tick{color:#c084fc;font-size:14px}
+.lut-item .lut-right{display:inline-flex;align-items:center;gap:8px}
+.lut-del{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.2);color:#fca5a5;border-radius:6px;padding:2px 8px;font-size:11px;font-weight:700;cursor:pointer}
+.lut-del.confirm{background:#dc2626;border-color:#dc2626;color:#fff}
 .lut-strength{display:flex;flex-direction:column;gap:4px;font-size:11.5px;color:#a1a1aa;font-weight:600;margin-bottom:10px}
 .lut-strength span{display:flex;justify-content:space-between}
 .lut-strength b{color:#c084fc}
@@ -335,7 +338,7 @@ body[data-ui="kodak_gold"] .settings-sheet{background:#261607;border-color:rgba(
 
 <input id="nativeCamInput" type="file" accept="image/*" capture="environment" style="display:none">
 <input id="galleryFileInput" type="file" accept="image/*" style="display:none">
-<input id="lutFileInput" type="file" accept=".cube,.txt" style="display:none">
+<input id="lutFileInput" type="file" accept="*/*" multiple style="display:none">
 
 <div class="bottom-panel">
   <!-- Panel Pro Mode Manual & LUT Quick Bar -->
@@ -631,6 +634,7 @@ let showHistogram=false;
 let logMode=false;
 let logCurve='apple_log'; // 'apple_log' | 'slog3' | 'vlog'
 let activeLut='none';
+let pendingCustomLut=null; // id LUT custom tersimpan yang akan dipulihkan setelah dimuat dari IndexedDB
 let lastLut='rec709';    // LUT terakhir yang dipilih, dipakai saat toggle dinyalakan lagi
 let lutStrength=1.0;      // 0.0 .. 1.0
 let bakeLutToOutput=true; // true = rekam dengan LUT, false = monitoring only saat Log aktif
@@ -941,6 +945,80 @@ function setActiveLut(lutId,showMsg=true){
   }
 }
 
+/* ==================== PENYIMPANAN LUT CUSTOM (IndexedDB) ==================== */
+const LUT_DB_NAME='IPCamLutStore';
+const LUT_DB_STORE='luts';
+function lutDbOpen(){
+  return new Promise(res=>{
+    try{
+      if(typeof indexedDB==='undefined')return res(null);
+      const req=indexedDB.open(LUT_DB_NAME,1);
+      req.onupgradeneeded=ev=>{const db=ev.target.result;if(!db.objectStoreNames.contains(LUT_DB_STORE))db.createObjectStore(LUT_DB_STORE,{keyPath:'id'});};
+      req.onsuccess=()=>res(req.result);
+      req.onerror=()=>res(null);
+    }catch(_){res(null);}
+  });
+}
+async function lutDbPut(rec){
+  const db=await lutDbOpen();
+  if(!db)return false;
+  return new Promise(res=>{
+    try{
+      const tx=db.transaction(LUT_DB_STORE,'readwrite');
+      tx.objectStore(LUT_DB_STORE).put(rec);
+      tx.oncomplete=()=>res(true);
+      tx.onerror=tx.onabort=()=>res(false);
+    }catch(_){res(false);}
+  });
+}
+async function lutDbDelete(id){
+  const db=await lutDbOpen();
+  if(!db)return;
+  try{db.transaction(LUT_DB_STORE,'readwrite').objectStore(LUT_DB_STORE).delete(id);}catch(_){}
+}
+async function lutDbGetAll(){
+  const db=await lutDbOpen();
+  if(!db)return [];
+  return new Promise(res=>{
+    try{
+      const req=db.transaction(LUT_DB_STORE,'readonly').objectStore(LUT_DB_STORE).getAll();
+      req.onsuccess=()=>res(req.result||[]);
+      req.onerror=()=>res([]);
+    }catch(_){res([]);}
+  });
+}
+async function restoreSavedLuts(){
+  try{if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();}catch(_){}
+  const items=(await lutDbGetAll()).sort((a,b)=>(a.added||0)-(b.added||0));
+  for(const it of items){
+    try{
+      const parsed=parseCubeLut(it.text,it.name||'Custom LUT');
+      parsed.name=it.name||parsed.name;
+      customLuts[it.id]=parsed;
+      registerCustomLutOption(it.id,`${parsed.name} (${parsed.size}³)`);
+    }catch(_){}
+  }
+  if(pendingCustomLut&&customLuts[pendingCustomLut]){
+    setActiveLut(pendingCustomLut,false);
+  }else{
+    syncProLogLutUi();
+  }
+  pendingCustomLut=null;
+}
+function removeCustomLut(id){
+  delete customLuts[id];
+  for(const sel of [$('dockLutSelect'),$('lutSelect')]){
+    const opt=sel.querySelector(`option[value="${id}"]`);
+    if(opt)opt.remove();
+  }
+  if(lastLut===id)lastLut='rec709';
+  if(activeLut===id)setActiveLut('none',false);
+  else syncProLogLutUi();
+  savePrefs();
+  lutDbDelete(id);
+  toast('LUT dihapus dari aplikasi');
+}
+
 function renderLutPopup(){
   const list=$('lutPopupList');
   list.innerHTML='';
@@ -952,7 +1030,23 @@ function renderLutPopup(){
     const label=document.createElement('span');
     label.textContent=id==='none'?'Mati (Tanpa LUT)':(customLuts[id]?'★ ':'')+getLutDisplayName(id);
     b.appendChild(label);
-    if(id===activeLut){const t=document.createElement('span');t.className='tick';t.textContent='✓';b.appendChild(t);}
+    const right=document.createElement('span');
+    right.className='lut-right';
+    if(id===activeLut){const t=document.createElement('span');t.className='tick';t.textContent='✓';right.appendChild(t);}
+    if(customLuts[id]){
+      const del=document.createElement('span');
+      del.className='lut-del';
+      del.textContent='Hapus';
+      let timer=null;
+      del.onclick=ev=>{
+        ev.stopPropagation();
+        if(del.classList.contains('confirm')){clearTimeout(timer);removeCustomLut(id);uiBeep(900);return;}
+        del.classList.add('confirm');del.textContent='Yakin?';
+        timer=setTimeout(()=>{del.classList.remove('confirm');del.textContent='Hapus';},2500);
+      };
+      right.appendChild(del);
+    }
+    if(right.childNodes.length)b.appendChild(right);
     b.onclick=()=>{setActiveLut(id,true);uiBeep(1320);closeLutPopup();};
     list.appendChild(b);
   });
@@ -989,6 +1083,7 @@ function loadPrefs(){
       if(typeof p.logMode==='boolean')logMode=p.logMode;
       if(p.logCurve)logCurve=p.logCurve;
       if(p.activeLut&&BUILTIN_LUTS[p.activeLut])activeLut=p.activeLut;
+      else if(typeof p.activeLut==='string'&&p.activeLut.startsWith('custom_'))pendingCustomLut=p.activeLut;
       if(typeof p.lutStrength==='number')lutStrength=p.lutStrength;
       if(typeof p.bakeLutToOutput==='boolean')bakeLutToOutput=p.bakeLutToOutput;
       syncProLogLutUi();
@@ -1782,26 +1877,43 @@ $('nativeCamInput').onchange=e=>{handleFileSource(e.target.files&&e.target.files
 $('galleryFileInput').onchange=e=>{handleFileSource(e.target.files&&e.target.files[0]);e.target.value='';};
 
 /* Impor File .cube LUT */
-$('lutFileInput').onchange=e=>{
-  const file=e.target.files&&e.target.files[0];
+function readFileText(file){
+  return new Promise((res,rej)=>{
+    const r=new FileReader();
+    r.onload=()=>res(String(r.result||''));
+    r.onerror=()=>rej(new Error('Gagal membaca file'));
+    r.readAsText(file);
+  });
+}
+$('lutFileInput').onchange=async e=>{
+  const files=Array.from(e.target.files||[]);
   e.target.value='';
-  if(!file)return;
-  const reader=new FileReader();
-  reader.onload=ev=>{
+  if(!files.length)return;
+  let ok=0,saved=0,lastId=null,lastName='',errMsg='';
+  for(const file of files){
     try{
-      const parsed=parseCubeLut(String(ev.target.result||''),file.name.replace(/\.[^.]+$/,''));
-      const id='custom_'+Date.now();
+      const text=await readFileText(file);
+      const parsed=parseCubeLut(text,file.name.replace(/\.[^.]+$/,''));
+      const id='custom_'+Date.now()+'_'+ok;
       customLuts[id]=parsed;
       registerCustomLutOption(id,`${parsed.name} (${parsed.size}³)`);
-      setActiveLut(id,false);
-      toast(`LUT .cube dimuat: ${parsed.name} (${parsed.size}×${parsed.size}×${parsed.size})`);
-      uiBeep(1450);
+      if(await lutDbPut({id,name:parsed.name,text,added:Date.now()}))saved++;
+      lastId=id;lastName=parsed.name;ok++;
     }catch(err){
-      toast('Gagal memuat LUT: '+(err.message||err));
-      uiBeep(600);
+      errMsg=`${file.name}: ${err.message||err}`;
     }
-  };
-  reader.readAsText(file);
+  }
+  if(lastId)setActiveLut(lastId,false);
+  if(ok&&!errMsg){
+    toast((ok===1?`LUT dimuat: ${lastName}`:`${ok} LUT dimuat`)+(saved===ok?' • tersimpan di aplikasi':' • gagal disimpan permanen'));
+    uiBeep(1450);
+  }else if(ok){
+    toast(`${ok} LUT dimuat, sebagian gagal • ${errMsg}`);
+    uiBeep(1000);
+  }else{
+    toast('Gagal memuat LUT: '+errMsg);
+    uiBeep(600);
+  }
 };
 
 /* Event Listener Pro Mode, Log Mode & LUT */
@@ -1997,6 +2109,7 @@ document.addEventListener('keydown',e=>{
 });
 
 loadPrefs();
+restoreSavedLuts();
 layout();
 loadMemory();
 requestAnimationFrame(draw);
